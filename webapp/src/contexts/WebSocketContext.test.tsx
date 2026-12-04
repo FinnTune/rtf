@@ -159,4 +159,48 @@ describe('WebSocketContext', () => {
     // No fresh connection is opened once the session check itself reports logged-out.
     expect(ControllableFakeWebSocket.instances).toHaveLength(1)
   })
+
+  it('retries transient session-check failures during the initial connection', async () => {
+    ControllableFakeWebSocket.instances = []
+    vi.stubGlobal('WebSocket', ControllableFakeWebSocket)
+    const fetchMock = vi
+      .fn()
+      // AuthProvider's initial status check succeeds.
+      .mockImplementationOnce(() => Promise.resolve(checkLoginResponse('alice')))
+      // WebSocketProvider's initial OTP request and its first retry are both
+      // transiently rejected, as happens when the HTTP rate limiter returns 429.
+      .mockImplementationOnce(() => Promise.resolve(new Response('Too many requests\n', { status: 429 })))
+      .mockImplementationOnce(() => Promise.resolve(new Response('Too many requests\n', { status: 429 })))
+      .mockImplementation(() => Promise.resolve(checkLoginResponse('alice')))
+    vi.stubGlobal('fetch', fetchMock)
+    // Start fake timers before rendering so the backoff scheduled by the
+    // initial failure is fake too (switching later would leave it on a real
+    // timer that advanceTimersByTimeAsync cannot control).
+    vi.useFakeTimers()
+
+    const { result } = renderHook(() => ({ ws: useWebSocket(), status: useStatusMessage() }), { wrapper })
+    await act(async () => {})
+
+    expect(result.current.ws.status).toBe('reconnecting')
+    expect(result.current.status.text).toBe('Connection lost. Reconnecting...')
+    expect(ControllableFakeWebSocket.instances).toHaveLength(0)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    // The failed first backoff attempt schedules another rather than leaving
+    // an unhandled rejection and a permanently disconnected client.
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(ControllableFakeWebSocket.instances).toHaveLength(0)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000)
+    })
+
+    expect(ControllableFakeWebSocket.instances).toHaveLength(1)
+    act(() => ControllableFakeWebSocket.instances[0].simulateOpen())
+    expect(result.current.ws.status).toBe('open')
+    expect(result.current.status.text).toBe('Reconnected.')
+  })
 })
