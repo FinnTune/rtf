@@ -16,7 +16,7 @@ test('Like/Dislike expose their pressed state via aria-pressed, not just a color
   await page.locator('#add-post-submit').click()
   await page.getByRole('link', { name: title }).click()
 
-  const likeButton = page.getByRole('button', { name: /^Like/ })
+  const likeButton = page.locator('#single-post').getByRole('button', { name: /^Like/ })
   await expect(likeButton).toHaveAttribute('aria-pressed', 'false')
 
   await likeButton.click()

@@ -129,15 +129,23 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     reconnectAttemptsRef.current += 1
     const attempt = reconnectAttemptsRef.current
     reconnectTimeoutRef.current = setTimeout(() => {
-      void refresh().then((freshUser) => {
-        if (reconnectCancelledRef.current) return
-        if (freshUser) {
-          showMessage('Reconnected.', 'success')
-          openConnection(freshUser.otp)
-        } else {
-          showMessage('Your session has ended. Please log in again.', 'error')
-        }
-      })
+      void refresh()
+        .then((freshUser) => {
+          if (reconnectCancelledRef.current) return
+          if (freshUser) {
+            showMessage('Reconnected.', 'success')
+            openConnection(freshUser.otp)
+          } else {
+            showMessage('Your session has ended. Please log in again.', 'error')
+          }
+        })
+        .catch(() => {
+          if (reconnectCancelledRef.current) return
+          // A transient session-check failure (for example, the HTTP rate
+          // limiter returning 429) must consume this attempt and schedule
+          // the next one, not strand the client with no socket forever.
+          attemptReconnectRef.current()
+        })
     }, 1000 * attempt)
   }, [refresh, showMessage, openConnection])
 
@@ -159,10 +167,20 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     // user.otp from React state — that value may already be stale/consumed
     // by the time this effect runs (e.g. React re-invoking this effect
     // without a real state change), and OTPs don't tolerate reuse anyway.
-    void checkLogin().then((fresh) => {
-      if (cancelled || !fresh) return
-      openConnection(fresh.otp)
-    })
+    void checkLogin()
+      .then((fresh) => {
+        if (cancelled || !fresh) return
+        openConnection(fresh.otp)
+      })
+      .catch(() => {
+        if (cancelled) return
+        // No socket exists yet, so there's no onclose handler to recover
+        // from a failed initial session check. Enter the same bounded
+        // backoff flow an unexpected socket close would use.
+        showMessage('Connection lost. Reconnecting...', 'error')
+        setStatus('reconnecting')
+        attemptReconnectRef.current()
+      })
 
     return () => {
       cancelled = true
