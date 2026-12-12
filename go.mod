@@ -1,6 +1,6 @@
 module rtForum
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/gofrs/uuid v4.4.0+incompatible
@@ -12,4 +12,4 @@ require (
 
 require golang.org/x/time v0.16.0
 
-require golang.org/x/net v0.63.0 // indirect
+require golang.org/x/net v0.64.0 // indirect
